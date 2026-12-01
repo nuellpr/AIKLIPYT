@@ -421,6 +421,52 @@ async function loadState() {
   if (data.activeJob) resumeActiveJob(data.activeJob);
 }
 
+function positionNavPill(pill, tab, immediate = false) {
+  if (!pill || !tab) return;
+  const nav = tab.parentElement;
+  if (!nav) return;
+  const navRect = nav.getBoundingClientRect();
+  const tabRect = tab.getBoundingClientRect();
+  if (!tabRect.width || !tabRect.height) return;
+  if (immediate) pill.classList.add("no-motion");
+  pill.style.width = `${tabRect.width}px`;
+  pill.style.height = `${tabRect.height}px`;
+  pill.style.transform = `translate3d(${tabRect.left - navRect.left}px, ${tabRect.top - navRect.top}px, 0)`;
+  pill.classList.add("is-visible");
+  if (immediate) {
+    pill.getBoundingClientRect();
+    pill.classList.remove("no-motion");
+  }
+}
+
+function syncNavIndicator(immediate = false) {
+  const activeTab = document.querySelector(".tab.is-active");
+  positionNavPill($("navIndicator"), activeTab, immediate);
+}
+
+function bindNavAnimations() {
+  const nav = document.querySelector(".tabs");
+  const hoverPill = $("navHover");
+  if (nav && hoverPill) {
+    nav.addEventListener("pointermove", (event) => {
+      const tab = event.target.closest(".tab");
+      if (!tab || tab.classList.contains("is-active")) {
+        hoverPill.classList.remove("is-visible");
+        return;
+      }
+      positionNavPill(hoverPill, tab);
+    });
+    nav.addEventListener("pointerleave", () => hoverPill.classList.remove("is-visible"));
+  }
+  window.addEventListener("resize", () => syncNavIndicator(true));
+  const topbar = document.querySelector(".topbar");
+  if (topbar) {
+    const onScroll = () => topbar.classList.toggle("is-scrolled", window.scrollY > 10);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+  }
+}
+
 function route() {
   const requested = (location.hash || "#create").slice(1);
   const view = ["create", "library", "settings", "about"].includes(requested) ? requested : "create";
@@ -441,11 +487,19 @@ function route() {
     closeSampleEmbed();
   }
   state.currentView = view;
-  document.querySelectorAll(".view").forEach((node) => node.classList.add("hidden"));
-  $(`view-${view}`).classList.remove("hidden");
+  document.querySelectorAll(".view").forEach((node) => {
+    node.classList.add("hidden");
+    node.classList.remove("is-entering");
+  });
+  const activeView = $(`view-${view}`);
+  activeView.classList.remove("hidden");
+  void activeView.offsetWidth;
+  activeView.classList.add("is-entering");
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.classList.toggle("is-active", tab.dataset.view === view);
   });
+  $("navHover")?.classList.remove("is-visible");
+  requestAnimationFrame(() => syncNavIndicator());
   const crumbs = {
     create: ["WORKSPACE", "CLIP STUDIO"],
     library: ["WORKSPACE", "PUSTAKA"],
@@ -453,7 +507,11 @@ function route() {
     about: ["WORKSPACE", "TENTANG"],
   };
   const [top, bottom] = crumbs[view];
-  $("crumb").innerHTML = `<span>${top}</span><i>/</i><b>${bottom}</b>`;
+  const crumb = $("crumb");
+  crumb.innerHTML = `<span>${top}</span><i>/</i><b>${bottom}</b>`;
+  crumb.classList.remove("is-swapping");
+  void crumb.offsetWidth;
+  crumb.classList.add("is-swapping");
   document.title = view === "create" ? "AIKLIPYT — Clip Studio" : `AIKLIPYT — ${bottom.toLowerCase()}`;
   if (view === "library") loadSessions().catch((error) => toast(error.message, true));
 }
@@ -498,10 +556,12 @@ function pollJob(jobId, onDone, onFail) {
   state.activeJobId = jobId;
   $("cancelJobBtn")?.classList.remove("hidden");
   let finished = false;
+  let pollFailures = 0;
   const tick = async () => {
     if (finished) return;
     try {
       const { job } = await api(`/api/jobs/${jobId}`);
+      pollFailures = 0;
       updateJob(job);
       if (job.kind === "highlights") {
         setPipeStep(job.status === "done" ? 2 : Number(job.progress) >= 30 ? 1 : 0);
@@ -523,6 +583,12 @@ function pollJob(jobId, onDone, onFail) {
       }
       state.jobTimer = setTimeout(tick, 1200);
     } catch (error) {
+      const missing = /not found|HTTP 404/i.test(String(error?.message || ""));
+      pollFailures += 1;
+      if (!missing && pollFailures < 5) {
+        state.jobTimer = setTimeout(tick, 1500);
+        return;
+      }
       finished = true;
       state.jobTimer = null;
       state.activeJobId = null;
@@ -739,6 +805,16 @@ async function renderSelected() {
     return;
   }
   if (!state.sessionId || state.selected.size === 0) return;
+  for (const idx of state.selected) {
+    const clip = state.highlights[idx];
+    if (!clip) continue;
+    const start = Number(clip.start);
+    const end = Number(clip.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end - start < 1) {
+      toast(`Waktu klip #${idx + 1} tidak valid (Selesai harus minimal 1 detik setelah Mulai).`, true);
+      return;
+    }
+  }
   closeSampleEmbed();
   const button = $("renderBtn");
   setBusy(button, true, "Merender…");
@@ -842,6 +918,13 @@ async function removeSession(sessionId) {
     toast("Sesi dihapus");
     $("libraryDetail").classList.add("hidden");
     state.detail = null;
+    if (state.sessionId === sessionId) {
+      state.sessionId = null;
+      state.highlights = [];
+      state.selected = new Set();
+      state.overrides = {};
+      $("resultsPanel")?.classList.add("hidden");
+    }
     await loadSessions();
   } catch (error) {
     toast(error.message, true);
@@ -1049,6 +1132,7 @@ function bindEvents() {
       patch.hook_text = event.target.value;
       $("previewHook").textContent = clip.hook_text || clip.title || "Momen terbaik.";
     } else if (field === "start" || field === "end") {
+      if (event.target.value.trim() === "") return;
       const val = Number(event.target.value);
       if (Number.isFinite(val) && val >= 0) {
         clip[field] = val;
@@ -1592,12 +1676,14 @@ async function init() {
   buildPositionGrids();
   bindBranding();
   bindEvents();
+  bindNavAnimations();
   try {
     await loadState();
   } catch (error) {
     toast(`Gagal menghubungi server: ${error.message}`, true);
   }
   route();
+  requestAnimationFrame(() => syncNavIndicator(true));
 }
 
 document.addEventListener("DOMContentLoaded", init);

@@ -525,6 +525,72 @@ class HttpServerIntegrationTests(unittest.TestCase):
         self.assertIn("data-preview-clip", js)
         self.assertIn("youtube-nocookie.com/embed/", js)
 
+    def test_apply_settings_rejects_unc_paths(self):
+        import copy
+        from unittest import mock
+        from core.config import DEFAULTS
+
+        for payload in (
+            {"render": {"watermark": r"\\attacker\share\wm.png"}},
+            {"paths": {"ffmpeg": r"\\attacker\share\ffmpeg.exe"}},
+            {"paths": {"deno": "//attacker/share/deno.exe"}},
+        ):
+            with (
+                mock.patch("server.load", return_value=copy.deepcopy(DEFAULTS)),
+                mock.patch("server.save", side_effect=lambda cfg: cfg),
+            ):
+                with self.assertRaises(ValueError):
+                    _apply_settings(payload)
+
+    def test_watermark_endpoint_blocks_files_outside_watermarks_dir_and_media_allows_100(self):
+        import copy
+        import tempfile
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        from unittest import mock
+        import server as srv
+        from core import session as session_store
+        from core.config import DEFAULTS
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            wm_dir = root / "watermarks"
+            wm_dir.mkdir()
+            outside = root / "secret.png"
+            outside.write_bytes(b"\x89PNG\r\n\x1a\n1234")
+            outputs_dir = root / "outputs"
+            sid = "20260101_000000_hundred"
+            (outputs_dir / sid).mkdir(parents=True)
+            (outputs_dir / sid / "clip_100.mp4").write_bytes(b"mp4data")
+
+            cfg = copy.deepcopy(DEFAULTS)
+            cfg["render"]["watermark"] = str(outside)
+
+            http_server = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+            port = http_server.server_address[1]
+            thread = threading.Thread(target=http_server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                with (
+                    mock.patch.object(srv, "WATERMARKS", wm_dir),
+                    mock.patch.object(srv, "load", return_value=cfg),
+                    mock.patch.object(session_store, "OUTPUTS", outputs_dir),
+                ):
+                    with self.assertRaises(urllib.error.HTTPError) as wm_err:
+                        urllib.request.urlopen(f"{base}/api/watermark")
+                    self.assertEqual(wm_err.exception.code, 404)
+                    wm_err.exception.close()
+
+                    with urllib.request.urlopen(f"{base}/api/media/{sid}/clip_100.mp4") as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertEqual(resp.read(), b"mp4data")
+            finally:
+                http_server.shutdown()
+                http_server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

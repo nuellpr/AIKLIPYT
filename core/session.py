@@ -175,7 +175,7 @@ def list_all() -> list[dict]:
                 "channel": data.get("channel", ""),
                 "duration": data.get("duration", 0),
                 "highlightCount": len(data.get("highlights") or []),
-                "clipCount": len(clips) or len(list((OUTPUTS / folder.name).glob("clip_*.mp4"))),
+                "clipCount": len(clips) or len(_fallback_clips_from_mp4(OUTPUTS / folder.name, data.get("highlights") or [])),
                 "thumbnail": data.get("thumbnail", ""),
             }
         )

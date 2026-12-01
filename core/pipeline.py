@@ -43,6 +43,18 @@ def is_session_busy(session_id: str) -> bool:
         return session_id in _ACTIVE_SESSIONS
 
 
+def delete_session(session_id: str) -> None:
+    with _lock:
+        if session_id in _ACTIVE_SESSIONS:
+            raise SessionBusyError("Sesi ini sedang dirender. Tunggu render selesai sebelum menghapus.")
+        _ACTIVE_SESSIONS.add(session_id)
+    try:
+        session_store.delete(session_id)
+    finally:
+        with _lock:
+            _ACTIVE_SESSIONS.discard(session_id)
+
+
 def cleanup_tmp(tmp_dir: Path | None = None) -> int:
     """Remove leftover temp folders from interrupted runs; call at server startup only."""
     root = tmp_dir or TMP
@@ -61,12 +73,25 @@ def cleanup_tmp(tmp_dir: Path | None = None) -> int:
     return removed
 
 
-def _bilingual_translations(words, target, base, key, model, translate=None, on_error=None) -> list[str] | None:
+def _bilingual_translations(
+    words,
+    target,
+    base,
+    key,
+    model,
+    translate=None,
+    on_error=None,
+    cancel_event=None,
+) -> list[str] | None:
     lines = [" ".join(word.word for word in group) for group in group_words(words)]
     if not lines:
         return None
     try:
-        return (translate or translate_groups)(lines, target, base, key, model)
+        if translate is not None:
+            return translate(lines, target, base, key, model)
+        if cancel_event is not None:
+            return translate_groups(lines, target, base, key, model, cancel_event=cancel_event)
+        return translate_groups(lines, target, base, key, model)
     except Exception as exc:  # noqa: BLE001 - translation is optional; never fail the render
         if on_error:
             on_error(exc)
@@ -126,12 +151,6 @@ def _set_killer(job_id: str, slot: str, killer) -> None:
 
 def _register_killer(job_id: str, killer) -> None:
     _set_killer(job_id, "main", killer)
-
-
-def _add_killer(job_id: str, killer):
-    slot = f"extra_{uuid.uuid4().hex[:8]}"
-    _set_killer(job_id, slot, killer)
-    return lambda: _set_killer(job_id, slot, None)
 
 
 def _clear_killers(job_id: str) -> None:
@@ -235,11 +254,29 @@ def _fail(job: dict, message: str) -> None:
 def _highlight_worker(job: dict, params: dict) -> None:
     config = load()
     workdir = TMP / job["id"]
+    cancel_ev = _cancel_event(job["id"])
     try:
+        from .secret import api_key
+
+        base_url = str(config["ai"].get("baseUrl") or "").strip()
+        key = api_key(config)
+        model = str(config["ai"].get("model") or "").strip()
+        if not base_url:
+            raise AIError("Base URL is missing. Save it in Settings.")
+        if not key:
+            raise AIError("API key is missing. Save it in Settings.")
+        if not model:
+            raise AIError("Model is missing. Save it in Settings.")
+
         workdir.mkdir(parents=True, exist_ok=True)
         _check_cancel(job["id"])
         _update(job, message="Reading video info", progress=4)
-        info = video_info(params["url"], str(_cookies_path()) if _cookies_path().is_file() else None)
+        info = video_info(
+            params["url"],
+            str(_cookies_path()) if _cookies_path().is_file() else None,
+            cancel_event=cancel_ev,
+            on_process=lambda fn: _register_killer(job["id"], fn),
+        )
         _check_cancel(job["id"])
         duration = float(info.get("duration") or 0)
         _log(job, f"Video: {info.get('title', '')} ({int(duration)}s)")
@@ -256,6 +293,8 @@ def _highlight_worker(job: dict, params: dict) -> None:
             choice,
             str(_cookies_path()) if _cookies_path().is_file() else None,
             workdir,
+            cancel_event=cancel_ev,
+            on_process=lambda fn: _register_killer(job["id"], fn),
         )
         _check_cancel(job["id"])
         _update(job, message="Parsing transcript", progress=22)
@@ -282,11 +321,6 @@ def _highlight_worker(job: dict, params: dict) -> None:
             min_seconds,
             max_seconds,
         )
-        from .secret import api_key
-
-        base_url = config["ai"]["baseUrl"]
-        key = api_key(config)
-        model = config["ai"]["model"]
         content, usage = chat(base_url, key, model, messages)
         _check_cancel(job["id"])
         _log(job, f"AI responded ({len(content)} chars)")
@@ -417,7 +451,6 @@ def _render_worker(job: dict, params: dict) -> None:
         padding = float(config["clip"].get("padding") or 0)
         total = len(indices)
         overwrite = bool(params.get("overwrite"))
-        max_height = int(render_opts.get("maxHeight") or 1080)
         is_smart_fill = bool(render_opts.get("portrait", True)) and render_opts.get("background", "black") == "fill"
 
         plan: list[tuple[int, int, dict, float, float, Path, bool]] = []
@@ -453,7 +486,7 @@ def _render_worker(job: dict, params: dict) -> None:
                         cookies,
                         clip_dir,
                         on_line=_on_line,
-                        max_height=max_height,
+                        max_height=1080,
                         cancel_event=cancel_ev,
                         on_process=lambda fn, s=slot: _set_killer(job["id"], s, fn),
                     )
@@ -495,10 +528,18 @@ def _render_worker(job: dict, params: dict) -> None:
                     if is_smart_fill:
                         _update(job, message="Menganalisis wajah & shot...")
                         try:
-                            reframe_shots = analyze_reframe(section, ffmpeg, on_log=lambda m: _log(job, m))
+                            reframe_shots = analyze_reframe(
+                                section,
+                                ffmpeg,
+                                on_log=lambda m: _log(job, m),
+                                duration=end - start,
+                                cancel_event=cancel_ev,
+                                on_process=lambda fn: _register_killer(job["id"], fn),
+                            )
                         except Exception as exc:  # noqa: BLE001 - fallback to static crop cleanly
                             _log(job, f"Auto-reframe gagal ({exc}); memakai center crop")
                             reframe_shots = None
+                        _check_cancel(job["id"])
                         if reframe_shots:
                             _log(job, f"Auto-reframe: {len(reframe_shots)} segmen shot")
                     _update(
@@ -537,7 +578,9 @@ def _render_worker(job: dict, params: dict) -> None:
                             api_key(config),
                             config["ai"]["model"],
                             on_error=lambda exc: error_detail.append(str(exc)),
+                            cancel_event=cancel_ev,
                         )
+                        _check_cancel(job["id"])
                         if translations:
                             _log(job, f"Translated captions to {target_name}")
                         else:
@@ -596,11 +639,9 @@ def _render_worker(job: dict, params: dict) -> None:
                     _log(job, f"Clip {index + 1} done: {out.name}")
                     _update(job, progress=(position + 1) / total * 100)
                 except JobCancelledError:
-                    out.unlink(missing_ok=True)
                     raise
                 except (JobError, YtdlpError, RuntimeError, OSError) as exc:
                     if cancel_ev.is_set():
-                        out.unlink(missing_ok=True)
                         raise JobCancelledError("Dibatalkan") from exc
                     if not (out.exists() and out.stat().st_size > 1000):
                         out.unlink(missing_ok=True)

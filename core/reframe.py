@@ -4,8 +4,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
+
+from .assets import kill_process_tree
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SCD_TIME = re.compile(r"lavfi\.scd\.time:\s*([0-9]+(?:\.[0-9]+)?)")
@@ -28,8 +31,10 @@ def detect_scene_cuts(
     ffmpeg: str,
     threshold: float = 12.0,
     timeout: int = 120,
+    cancel_event: threading.Event | None = None,
+    on_process=None,
 ) -> list[float]:
-    if not ffmpeg:
+    if not ffmpeg or (cancel_event and cancel_event.is_set()):
         return []
     cmd = [
         ffmpeg,
@@ -45,17 +50,31 @@ def detect_scene_cuts(
         "-",
     ]
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
-            capture_output=True,
-            timeout=timeout,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             creationflags=_CREATE_NO_WINDOW,
         )
+    except OSError:
+        return []
+    killer = lambda p=proc: kill_process_tree(p)
+    if on_process:
+        on_process(killer)
+    if cancel_event and cancel_event.is_set():
+        killer()
+    try:
+        _, stderr = proc.communicate(timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
+        killer()
+        proc.communicate()
         return []
-    if proc.returncode != 0:
+    finally:
+        if on_process:
+            on_process(None)
+    if (cancel_event and cancel_event.is_set()) or proc.returncode != 0:
         return []
-    text = proc.stderr.decode("utf-8", "replace")
+    text = stderr.decode("utf-8", "replace")
     cuts = {float(match.group(1)) for match in _SCD_TIME.finditer(text)}
     return sorted(t for t in cuts if t > 0.0)
 
@@ -225,7 +244,16 @@ def _mouth_patch(cv2, gray, mouth_box: tuple[int, int, int, int]):
     return cv2.resize(gray[y0:y1, x0:x1], (24, 16))
 
 
-def analyze_reframe(input_path: Path, ffmpeg: str, on_log=None) -> list[ShotPlan] | None:
+def analyze_reframe(
+    input_path: Path,
+    ffmpeg: str,
+    on_log=None,
+    duration: float = 0.0,
+    cancel_event: threading.Event | None = None,
+    on_process=None,
+) -> list[ShotPlan] | None:
+    if cancel_event and cancel_event.is_set():
+        return None
     try:
         import cv2
         import numpy as np  # noqa: F401
@@ -242,9 +270,10 @@ def analyze_reframe(input_path: Path, ffmpeg: str, on_log=None) -> list[ShotPlan
         src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        duration = frame_count / fps if fps > 0 and frame_count > 0 else 0.0
+        measured = frame_count / fps if fps > 0 and frame_count > 0 else 0.0
+        clip_duration = measured if measured > 0.0 else max(0.0, float(duration or 0.0))
         crop_size = _compute_crop_size(src_w, src_h)
-        if duration <= 0.0 or crop_size is None:
+        if clip_duration <= 0.0 or crop_size is None:
             return None
         crop_w, crop_h = crop_size
 
@@ -257,8 +286,10 @@ def analyze_reframe(input_path: Path, ffmpeg: str, on_log=None) -> list[ShotPlan
                 on_log("Model deteksi wajah YuNet tidak ditemukan; memakai center crop 9:16")
             return None
 
-        cuts = detect_scene_cuts(input_path, ffmpeg)
-        ranges = _build_shot_ranges(cuts, duration)
+        cuts = detect_scene_cuts(input_path, ffmpeg, cancel_event=cancel_event, on_process=on_process)
+        if cancel_event and cancel_event.is_set():
+            return None
+        ranges = _build_shot_ranges(cuts, clip_duration)
         if not ranges:
             return None
 
@@ -268,6 +299,8 @@ def analyze_reframe(input_path: Path, ffmpeg: str, on_log=None) -> list[ShotPlan
 
         plans: list[ShotPlan] = []
         for start, end in ranges:
+            if cancel_event and cancel_event.is_set():
+                return None
             span = max(0.0, end - start)
             pad = min(0.15, span * 0.15)
             usable = max(0.0, span - 2 * pad)
@@ -282,6 +315,8 @@ def analyze_reframe(input_path: Path, ffmpeg: str, on_log=None) -> list[ShotPlan
             step_frames = max(1, min(6, int(round((fps or 25.0) * 0.12))))
             tracks: list[dict] = []
             for ts in timestamps:
+                if cancel_event and cancel_event.is_set():
+                    return None
                 cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
                 ok, frame = cap.read()
                 if not ok or frame is None:

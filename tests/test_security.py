@@ -184,6 +184,32 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(loaded["clips"][0]["title"], "Klip Satu")
                 self.assertEqual(loaded["clips"][0]["description"], "Desc #tag")
 
+    def test_list_all_ignores_empty_corrupt_mp4_in_clip_count(self):
+        import tempfile
+        from unittest import mock
+        from core.subtitles import Word
+
+        with tempfile.TemporaryDirectory() as folder:
+            sessions_dir = Path(folder) / "sessions"
+            outputs_dir = Path(folder) / "outputs"
+            with (
+                mock.patch.object(session, "SESSIONS", sessions_dir),
+                mock.patch.object(session, "OUTPUTS", outputs_dir),
+            ):
+                created = session.create(
+                    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    {"id": "dQw4w9WgXcQ", "title": "Demo", "duration": 60},
+                    {"kind": "auto", "code": "id-orig"},
+                    [Word("halo", 0.1, 0.5)],
+                    "[0:00] halo",
+                    [{"start": 5, "end": 25, "title": "Klip Satu"}],
+                    {"model": "m", "usage": {}},
+                )
+                sid = created["id"]
+                (outputs_dir / sid / "clip_01.mp4").write_bytes(b"corrupt")
+                listing = session.list_all()
+                self.assertEqual(listing[0]["clipCount"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

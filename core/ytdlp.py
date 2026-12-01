@@ -9,7 +9,7 @@ import sys
 import threading
 from pathlib import Path
 
-from .assets import deno_path, ffmpeg_path
+from .assets import deno_path, ffmpeg_path, kill_process_tree
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _PERCENT = re.compile(r"\[download\]\s+(\d{1,3}(?:\.\d+)?)%")
@@ -60,23 +60,63 @@ def _error(stderr: str) -> str:
     return lines[-1] if lines else "yt-dlp failed"
 
 
-def video_info(url: str, cookies: str | None = None, timeout: int = 180) -> dict:
+def _run_cmd(
+    args: list[str],
+    timeout: int,
+    timeout_msg: str,
+    cwd: Path | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process=None,
+) -> tuple[int, bytes, bytes]:
+    if cancel_event and cancel_event.is_set():
+        raise YtdlpError("Dibatalkan")
+    process = subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(cwd) if cwd else None,
+        env=_env(),
+        creationflags=_CREATE_NO_WINDOW,
+    )
+    killer = lambda proc=process: kill_process_tree(proc)
+    if on_process:
+        on_process(killer)
+    if cancel_event and cancel_event.is_set():
+        killer()
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        killer()
+        process.communicate()
+        raise YtdlpError(timeout_msg) from exc
+    finally:
+        if on_process:
+            on_process(None)
+    if cancel_event and cancel_event.is_set():
+        raise YtdlpError("Dibatalkan")
+    return process.returncode, stdout, stderr
+
+
+def video_info(
+    url: str,
+    cookies: str | None = None,
+    timeout: int = 180,
+    cancel_event: threading.Event | None = None,
+    on_process=None,
+) -> dict:
     args = _base(url, cookies)
     args[3:3] = ["-J", "--skip-download"]
+    code, stdout, stderr = _run_cmd(
+        args,
+        timeout,
+        "yt-dlp timed out while reading video info",
+        cancel_event=cancel_event,
+        on_process=on_process,
+    )
+    if code != 0:
+        raise YtdlpError(_error(stderr.decode("utf-8", "replace")))
     try:
-        proc = subprocess.run(
-            args,
-            capture_output=True,
-            timeout=timeout,
-            env=_env(),
-            creationflags=_CREATE_NO_WINDOW,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise YtdlpError("yt-dlp timed out while reading video info") from exc
-    if proc.returncode != 0:
-        raise YtdlpError(_error(proc.stderr.decode("utf-8", "replace")))
-    try:
-        return json.loads(proc.stdout.decode("utf-8", "replace"))
+        return json.loads(stdout.decode("utf-8", "replace"))
     except ValueError as exc:
         raise YtdlpError("Could not parse yt-dlp video info") from exc
 
@@ -147,6 +187,8 @@ def download_subtitle(
     cookies: str | None,
     workdir: Path,
     timeout: int = 180,
+    cancel_event: threading.Event | None = None,
+    on_process=None,
 ) -> Path:
     workdir.mkdir(parents=True, exist_ok=True)
     for stale in workdir.glob("sub.*"):
@@ -162,19 +204,16 @@ def download_subtitle(
         "-o",
         "sub.%(ext)s",
     ]
-    try:
-        proc = subprocess.run(
-            args,
-            capture_output=True,
-            timeout=timeout,
-            cwd=str(workdir),
-            env=_env(),
-            creationflags=_CREATE_NO_WINDOW,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise YtdlpError("Timed out downloading subtitles") from exc
-    if proc.returncode != 0:
-        raise YtdlpError(_error(proc.stderr.decode("utf-8", "replace")))
+    code, _stdout, stderr = _run_cmd(
+        args,
+        timeout,
+        "Timed out downloading subtitles",
+        cwd=workdir,
+        cancel_event=cancel_event,
+        on_process=on_process,
+    )
+    if code != 0:
+        raise YtdlpError(_error(stderr.decode("utf-8", "replace")))
     found = sorted(workdir.glob("sub.*"))
     if not found:
         raise YtdlpError(f"No subtitle file produced for {choice['code']}")
@@ -241,18 +280,7 @@ def download_section(
     assert process.stdout is not None
 
     def _kill_tree() -> None:
-        if os.name == "nt" and getattr(process, "pid", None):
-            try:
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                    capture_output=True,
-                    timeout=10,
-                    creationflags=_CREATE_NO_WINDOW,
-                )
-                return
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-        process.kill()
+        kill_process_tree(process)
 
     if on_process:
         on_process(_kill_tree)

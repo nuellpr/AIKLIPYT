@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+from .assets import is_unc_path, kill_process_tree
 from .subtitles import Word, normalize_words
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -484,7 +485,7 @@ _HW_ENCODERS = [
 ]
 _CPU_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]
 _ENCODER_LOCK = threading.RLock()
-_ENCODER_STATUS: dict[str, bool] = {}
+_ENCODER_STATUS: dict[tuple[str, str], bool] = {}
 _ENCODER_COOLDOWN: dict[tuple[str, str], float] = {}
 _PROBE_CACHE: dict[tuple[str, str], bool] = {}
 _PROBE_ERRORS: dict[tuple[str, str], str] = {}
@@ -758,7 +759,11 @@ def render_clip(
             encoding="utf-8",
         )
 
-    logo = Path(watermark).resolve() if watermark and logo_opacity > 0 and Path(watermark).is_file() else None
+    logo = (
+        Path(watermark).resolve()
+        if watermark and not is_unc_path(watermark) and logo_opacity > 0 and Path(watermark).is_file()
+        else None
+    )
     if watermark and logo_opacity > 0 and logo is None and on_log:
         on_log("Watermark file not found, skipping logo")
 
@@ -815,8 +820,8 @@ def render_clip(
         if hardware and _ENCODER_COOLDOWN.get((ffmpeg, hardware), 0.0) > 0:
             if time.monotonic() >= _ENCODER_COOLDOWN[(ffmpeg, hardware)]:
                 _ENCODER_COOLDOWN.pop((ffmpeg, hardware), None)
-                _ENCODER_STATUS.pop(hardware, None)
-        hw_failed = bool(hardware and _ENCODER_STATUS.get(hardware) is False)
+                _ENCODER_STATUS.pop((ffmpeg, hardware), None)
+        hw_failed = bool(hardware and _ENCODER_STATUS.get((ffmpeg, hardware)) is False)
     if hardware is None and on_log and probe_errors:
         detail = "; ".join(f"{name}: {error}" for name, error in probe_errors.items())
         on_log(f"Hardware encoder tidak tersedia ({detail}); memakai libx264")
@@ -849,18 +854,7 @@ def render_clip(
             timed_out = threading.Event()
 
             def _kill_proc(proc=process) -> None:
-                if os.name == "nt" and getattr(proc, "pid", None):
-                    try:
-                        subprocess.run(
-                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                            capture_output=True,
-                            timeout=10,
-                            creationflags=_CREATE_NO_WINDOW,
-                        )
-                        return
-                    except (OSError, subprocess.TimeoutExpired):
-                        pass
-                proc.kill()
+                kill_process_tree(proc)
 
             if on_process:
                 on_process(_kill_proc)
@@ -912,9 +906,9 @@ def render_clip(
             if process.returncode == 0 and tmp_abs.exists() and tmp_abs.stat().st_size > 1000:
                 tmp_abs.replace(out_abs)
                 with _ENCODER_LOCK:
-                    _ENCODER_STATUS[name] = True
+                    _ENCODER_STATUS[(ffmpeg, name)] = True
                     for bad_name in failed_hw:
-                        _ENCODER_STATUS[bad_name] = False
+                        _ENCODER_STATUS[(ffmpeg, bad_name)] = False
                         _ENCODER_COOLDOWN[(ffmpeg, bad_name)] = time.monotonic() + 300.0
                 if on_progress:
                     on_progress(100.0)

@@ -406,13 +406,13 @@ def chat(base_url: str, api_key: str, model: str, messages: list[dict], timeout:
     return content, payload.get("usage") or {}
 
 
-def translate_groups(
+def _translate_batch(
     texts: list[str],
     target: str,
     base_url: str,
     api_key: str,
     model: str,
-    timeout: int = 60,
+    timeout: int,
 ) -> list[str]:
     messages = [
         {
@@ -453,3 +453,24 @@ def translate_groups(
     ):
         raise AIError("AI translation must be a JSON array of the same length as the input")
     return [item.strip() for item in result]
+
+
+def translate_groups(
+    texts: list[str],
+    target: str,
+    base_url: str,
+    api_key: str,
+    model: str,
+    timeout: int = 60,
+    batch_size: int = 50,
+    cancel_event=None,
+) -> list[str]:
+    if not texts:
+        return []
+    step = max(1, int(batch_size))
+    out: list[str] = []
+    for start in range(0, len(texts), step):
+        if cancel_event and cancel_event.is_set():
+            raise AIError("Dibatalkan")
+        out.extend(_translate_batch(texts[start : start + step], target, base_url, api_key, model, timeout))
+    return out

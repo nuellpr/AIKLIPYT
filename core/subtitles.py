@@ -86,8 +86,7 @@ def parse_srt(text: str) -> list[Cue]:
         end = parse_timestamp(right.strip().split()[0] if right.strip() else "")
         if start is None or end is None or end <= start:
             continue
-        body = html.unescape(" ".join(lines[index + 1:])).strip()
-        body = re.sub(r"<[^>]+>", "", body)
+        body = html.unescape(re.sub(r"<[^>]+>", "", " ".join(lines[index + 1:]))).strip()
         if body:
             cues.append(Cue(start, end, body))
     return cues
@@ -309,7 +308,13 @@ def parse_subtitle(path) -> tuple[list[Cue], list[Word]]:
     if suffix == ".json3":
         import json
 
-        return [], parse_json3(json.loads(raw))
+        try:
+            payload = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError("File subtitle JSON3 rusak atau kosong.") from exc
+        if not isinstance(payload, dict):
+            raise ValueError("File subtitle JSON3 tidak valid.")
+        return [], parse_json3(payload)
     if suffix == ".vtt":
         return parse_vtt(raw)
     if suffix in (".srt",):

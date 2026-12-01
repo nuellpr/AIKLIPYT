@@ -359,6 +359,53 @@ class ExactCountPromptTests(unittest.TestCase):
         self.assertNotIn("temperature", bodies[1])
         self.assertIn("clips", content)
 
+    def test_translate_groups_batches_long_lists(self):
+        from unittest import mock
+
+        seen_sizes = []
+
+        def fake_chat(base_url, api_key, model, messages, timeout=60):
+            payload = json.loads(messages[1]["content"])
+            lines = payload["lines"]
+            seen_sizes.append(len(lines))
+            return json.dumps([f"id:{line}" for line in lines]), {}
+
+        with mock.patch("core.highlights.chat", side_effect=fake_chat):
+            result = translate_groups(
+                ["a", "b", "c", "d", "e"],
+                "Indonesian",
+                "https://api.example/v1",
+                "sk-test",
+                "demo",
+                batch_size=2,
+            )
+        self.assertEqual(seen_sizes, [2, 2, 1])
+        self.assertEqual(result, ["id:a", "id:b", "id:c", "id:d", "id:e"])
+
+    def test_translate_groups_stops_between_batches_on_cancel(self):
+        from unittest import mock
+
+        cancel_ev = threading.Event()
+        calls = []
+
+        def fake_chat(base_url, api_key, model, messages, timeout=60):
+            calls.append(1)
+            cancel_ev.set()
+            return '["id:a", "id:b"]', {}
+
+        with mock.patch("core.highlights.chat", side_effect=fake_chat):
+            with self.assertRaisesRegex(AIError, "Dibatalkan"):
+                translate_groups(
+                    ["a", "b", "c", "d"],
+                    "Indonesian",
+                    "https://api.example/v1",
+                    "sk-test",
+                    "demo",
+                    batch_size=2,
+                    cancel_event=cancel_ev,
+                )
+        self.assertEqual(len(calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

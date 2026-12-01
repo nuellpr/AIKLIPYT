@@ -266,7 +266,7 @@ class WorkerIntegrationTests(unittest.TestCase):
         with mock.patch.dict(pipeline.JOBS, {}, clear=True):
             job = pipeline._new_job("render")
             pipeline._register_killer(job["id"], lambda: killed.append("ffmpeg"))
-            pipeline._add_killer(job["id"], lambda: killed.append("ytdlp_prefetch"))
+            pipeline._set_killer(job["id"], "dl_1", lambda: killed.append("ytdlp_prefetch"))
             with self.assertRaises(SessionBusyError):
                 pipeline.start_highlights({"url": "https://www.youtube.com/watch?v=abc", "numClips": 1})
             cancelled = pipeline.cancel(job["id"])
@@ -405,6 +405,82 @@ class WorkerIntegrationTests(unittest.TestCase):
             self.assertEqual(job["status"], "done")
             self.assertEqual(overlapped, [True])
             self.assertEqual(max_heights, [1080, 1080])
+
+    def test_cancel_rerender_preserves_existing_clip(self):
+        import copy
+        import json
+        from unittest import mock
+        from core.config import DEFAULTS
+        from core import session as session_store
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sessions_dir = root / "sessions"
+            outputs_dir = root / "outputs"
+            tmp_dir = root / "tmp"
+            sid = "20260101_000000_keep"
+            (sessions_dir / sid).mkdir(parents=True)
+            (outputs_dir / sid).mkdir(parents=True)
+            (sessions_dir / sid / "words.json").write_text("[]", encoding="utf-8")
+            (sessions_dir / sid / "session.json").write_text(
+                json.dumps({
+                    "id": sid,
+                    "url": "https://www.youtube.com/watch?v=abc",
+                    "duration": 60,
+                    "highlights": [{"start": 0, "end": 20, "title": "Keep"}],
+                }),
+                encoding="utf-8",
+            )
+            existing_mp4 = outputs_dir / sid / "clip_01.mp4"
+            existing_mp4.write_bytes(b"old-valid-mp4" * 200)
+
+            def cancel_during_download(*args, **kwargs):
+                pipeline.cancel(job["id"])
+                raise pipeline.YtdlpError("Dibatalkan")
+
+            cfg = copy.deepcopy(DEFAULTS)
+            with (
+                mock.patch.dict(pipeline.JOBS, {}, clear=True),
+                mock.patch.object(pipeline, "TMP", tmp_dir),
+                mock.patch.object(pipeline, "DATA", root),
+                mock.patch.object(pipeline, "load", return_value=cfg),
+                mock.patch.object(pipeline, "ffmpeg_path", return_value="ffmpeg"),
+                mock.patch.object(session_store, "SESSIONS", sessions_dir),
+                mock.patch.object(session_store, "OUTPUTS", outputs_dir),
+                mock.patch.object(pipeline, "download_section", side_effect=cancel_during_download),
+            ):
+                job = pipeline._new_job("render")
+                pipeline._render_worker(job, {"sessionId": sid, "indices": [0], "overwrite": True})
+
+            self.assertEqual(job["status"], "cancelled")
+            self.assertTrue(existing_mp4.is_file())
+            self.assertEqual(existing_mp4.read_bytes(), b"old-valid-mp4" * 200)
+
+    def test_highlight_worker_fails_fast_without_api_key(self):
+        import copy
+        from unittest import mock
+        from core.config import DEFAULTS
+
+        cfg = copy.deepcopy(DEFAULTS)
+        cfg["ai"]["model"] = "demo-model"
+        cfg["ai"]["apiKeyEnc"] = ""
+        with (
+            mock.patch.dict(pipeline.JOBS, {}, clear=True),
+            mock.patch.object(pipeline, "load", return_value=cfg),
+            mock.patch.object(pipeline, "video_info") as mock_info,
+        ):
+            job = pipeline._new_job("highlights")
+            pipeline._highlight_worker(job, {"url": "https://www.youtube.com/watch?v=abc", "numClips": 1})
+        self.assertEqual(job["status"], "error")
+        self.assertIn("API key", job["error"])
+        mock_info.assert_not_called()
+
+    def test_delete_session_rejects_busy_session(self):
+        from unittest import mock
+
+        with mock.patch.object(pipeline, "_ACTIVE_SESSIONS", {"20260101_000000_busy"}):
+            with self.assertRaises(SessionBusyError):
+                pipeline.delete_session("20260101_000000_busy")
 
 
 if __name__ == "__main__":

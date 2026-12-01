@@ -53,6 +53,8 @@ def request_json(
 
 def list_models(base_url: str, key: str, timeout: float = 25.0) -> list[str]:
     base = (base_url or "").strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        base = base[: -len("/chat/completions")].rstrip("/")
     if not base.startswith(("http://", "https://")):
         raise ModelsError("Base URL harus diawali http:// atau https://")
     if not key:

@@ -19,13 +19,29 @@ class _DataBlob(ctypes.Structure):
     _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
 
+if _IS_WIN:
+    _PBLOB = ctypes.POINTER(_DataBlob)
+    _crypt32 = ctypes.windll.crypt32
+    _kernel32 = ctypes.windll.kernel32
+    _crypt32.CryptProtectData.argtypes = [
+        _PBLOB, wintypes.LPCWSTR, _PBLOB, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, _PBLOB,
+    ]
+    _crypt32.CryptProtectData.restype = wintypes.BOOL
+    _crypt32.CryptUnprotectData.argtypes = [
+        _PBLOB, ctypes.POINTER(wintypes.LPWSTR), _PBLOB, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, _PBLOB,
+    ]
+    _crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    _kernel32.LocalFree.restype = ctypes.c_void_p
+
+
 def _blob(data: bytes) -> _DataBlob:
     buf = ctypes.create_string_buffer(data, len(data))
     return _DataBlob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
 
 
 def _dpapi(data: bytes, unprotect: bool) -> bytes:
-    fn = ctypes.windll.crypt32.CryptUnprotectData if unprotect else ctypes.windll.crypt32.CryptProtectData
+    fn = _crypt32.CryptUnprotectData if unprotect else _crypt32.CryptProtectData
     blob_in = _blob(data)
     blob_out = _DataBlob()
     if not fn(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
@@ -33,7 +49,7 @@ def _dpapi(data: bytes, unprotect: bool) -> bytes:
     try:
         return ctypes.string_at(blob_out.pbData, blob_out.cbData)
     finally:
-        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+        _kernel32.LocalFree(blob_out.pbData)
 
 
 def protect(text: str) -> str:

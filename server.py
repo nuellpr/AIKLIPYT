@@ -20,14 +20,14 @@ from urllib.parse import unquote, urlsplit
 from core import cookies as cookie_store
 from core import models as model_catalog
 from core import pipeline, session as session_store
-from core.assets import deno_path, ffmpeg_path
+from core.assets import deno_path, ffmpeg_path, is_unc_path
 from core.config import DATA, DEFAULTS, ROOT, ensure_dirs, load, save
 from core.highlights import LANGUAGE_OPTIONS
 from core.render import BACKGROUND_MODES, CAPTION_FONTS, CAPTION_STYLES, FACECAM_CORNERS, HOOK_STYLES
 from core.secret import api_key, protect
 
 WEB = ROOT / "web"
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 BACKGROUNDS = set(BACKGROUND_MODES)
 POSITIONS = {
     "top-left",
@@ -200,7 +200,10 @@ def _apply_settings(body: dict) -> dict:
                 elif key in ("portrait", "captions", "hook", "captionBold", "captionUppercase"):
                     config[section][key] = bool(value)
                 elif isinstance(value, str):
-                    config[section][key] = value.strip()
+                    cleaned = value.strip()
+                    if key in ("watermark", "ffmpeg", "deno") and is_unc_path(cleaned):
+                        raise ValueError("Path jaringan (UNC) tidak diizinkan.")
+                    config[section][key] = cleaned
     if isinstance(body.get("outputLanguage"), str):
         config["outputLanguage"] = body["outputLanguage"].strip()[:20] or "auto"
     config["clip"]["minSeconds"] = max(5.0, min(600.0, config["clip"]["minSeconds"]))
@@ -374,7 +377,16 @@ class Handler(BaseHTTPRequestHandler):
                     self._error(404, str(exc))
                 return
             if path == "/api/watermark":
-                source = Path(load()["render"].get("watermark") or "")
+                raw_wm = str(load()["render"].get("watermark") or "").strip()
+                if not raw_wm or is_unc_path(raw_wm):
+                    self._error(404, "Watermark belum ada")
+                    return
+                try:
+                    source = Path(raw_wm).resolve()
+                    source.relative_to(WATERMARKS.resolve())
+                except (ValueError, OSError):
+                    self._error(404, "Watermark belum ada")
+                    return
                 if not source.is_file() or source.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
                     self._error(404, "Watermark belum ada")
                     return
@@ -386,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._error(404, "Not found")
                     return
                 session_id, name = parts[3], parts[4]
-                if not re.match(r"^clip_\d{2}\.mp4$", name):
+                if not re.match(r"^clip_\d{2,3}\.mp4$", name):
                     self._error(404, "Not found")
                     return
                 try:
@@ -560,11 +572,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/delete":
                 session_id = str(body.get("sessionId", ""))
-                if pipeline.is_session_busy(session_id):
-                    self._error(409, "Sesi ini sedang dirender. Tunggu render selesai sebelum menghapus.")
-                    return
                 try:
-                    session_store.delete(session_id)
+                    pipeline.delete_session(session_id)
+                except pipeline.SessionBusyError as exc:
+                    self._error(409, str(exc))
+                    return
                 except PermissionError:
                     self._error(409, "File klip sedang dipakai aplikasi lain. Tutup pemutar video lalu coba lagi.")
                     return
@@ -596,6 +608,7 @@ def main() -> None:
     args = parser.parse_args()
     ensure_dirs()
     pipeline.cleanup_tmp()
+    _cleanup_old_watermark(str(load()["render"].get("watermark") or ""))
     server = _serve(args.port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"AIKLIPYT {VERSION} running at {url}")

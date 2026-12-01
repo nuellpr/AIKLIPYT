@@ -72,6 +72,20 @@ class ModelsTests(unittest.TestCase):
         with self.assertRaises(ModelsError):
             list_models("https://example.com/v1", "")
 
+    def test_strips_chat_completions_suffix_from_base_url(self):
+        from unittest import mock
+
+        seen = []
+
+        def fake_request(url, headers, **kwargs):
+            seen.append(url)
+            return {"data": [{"id": "demo-model"}]}
+
+        with mock.patch("core.models.request_json", side_effect=fake_request):
+            models = list_models("https://api.example/v1/chat/completions", "sk-test")
+        self.assertEqual(seen, ["https://api.example/v1/models"])
+        self.assertEqual(models, ["demo-model"])
+
 
 if __name__ == "__main__":
     unittest.main()

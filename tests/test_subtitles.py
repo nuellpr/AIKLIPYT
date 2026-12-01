@@ -196,6 +196,22 @@ apa<00:00:03.600><c> kabar</c>
         self.assertEqual([w.word for w in sliced], ["pembuka", "penutup"])
         self.assertAlmostEqual(sliced[0].start, 0.25)
 
+    def test_parse_subtitle_corrupt_json3_raises_clear_error(self):
+        import tempfile
+        from pathlib import Path
+        from core.subtitles import parse_subtitle
+
+        with tempfile.TemporaryDirectory() as folder:
+            bad = Path(folder) / "sub.en.json3"
+            bad.write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "JSON3"):
+                parse_subtitle(bad)
+
+    def test_srt_preserves_escaped_angle_brackets(self):
+        cues = parse_srt("1\n00:00:01,000 --> 00:00:03,000\n<i>Jika</i> x &lt; 5 dan y &gt; 3\n")
+        self.assertEqual(len(cues), 1)
+        self.assertEqual(cues[0].text, "Jika x < 5 dan y > 3")
+
 
 if __name__ == "__main__":
     unittest.main()

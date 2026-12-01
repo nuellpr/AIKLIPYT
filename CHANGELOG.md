@@ -2,6 +2,29 @@
 
 Semua perubahan penting pada AIKLIPYT.
 
+## [1.0.8] - 2026-12-01
+
+### Added
+- **Animasi navigasi & UI penuh (100% lokal, tanpa library eksternal)**:
+  - *Sliding morphing pill* (`.nav-indicator`) dengan kurva *spring* yang mengikuti tab aktif baik di sidebar desktop maupun navbar horizontal mobile, ditambah *magnetic hover pill* (`.nav-hover`).
+  - Mikro-animasi vektor SVG khas pada setiap ikon tab navigasi (**Buat**, **Pustaka**, **Pengaturan**, **Tentang**), tilt logo brand, *scroll-aware* topbar glassmorphism, animasi swap breadcrumb, dot status engine bernapas halus, transisi masuk halaman & kartu bertahap (*staggered*), kilau *sheen* tombol utama, *shimmer* progress bar, serta dukungan penuh `prefers-reduced-motion: reduce`.
+- Cakupan pengujian meningkat menjadi **156 unit/integration test**.
+
+### Security
+- Menolak path jaringan Windows UNC (`\\` / `//`) pada `watermark`, `ffmpeg`, dan `deno` di `_apply_settings`, `core/assets.py`, dan `core/render.py` untuk mencegah kebocoran NTLMv2/SMB.
+- Membatasi endpoint `GET /api/watermark` agar hanya melayani file gambar di dalam direktori `data/watermarks`.
+- Mendefinisikan `argtypes` dan `restype` eksplisit untuk panggilan Windows DPAPI (`CryptProtectData`, `CryptUnprotectData`, `LocalFree`) di `core/secret.py` agar aman di Python 64-bit.
+- Menutup *race condition* (TOCTOU) antara penghapusan sesi (`POST /api/delete`) dan mulai render lewat `pipeline.delete_session()` di bawah lock.
+
+### Fixed
+- Pembatalan render ulang (`overwrite=True`) tidak lagi menghapus file klip lama yang sudah valid; tombol **Batalkan** kini juga menghentikan proses `video_info`, `download_subtitle`, `detect_scene_cuts`, loop frame `analyze_reframe`, dan antar-batch terjemahan `bilingual`.
+- `translate_groups()` memecah terjemahan `bilingual` per batch 50 baris agar klip panjang hingga 600 detik tidak timeout atau gagal selisih jumlah baris.
+- Validasi API key, Base URL, dan model dijalankan sebelum `yt-dlp` mengunduh info/subtitle; `list_models()` memotong akhiran `/chat/completions` agar konsisten dengan `chat()`.
+- `analyze_reframe()` memakai durasi klip sebagai fallback saat kontainer WebM/MKV tidak melaporkan `CAP_PROP_FRAME_COUNT`; cache status encoder GPU (`_ENCODER_STATUS`) kini dibedakan per path biner `ffmpeg`.
+- `parse_srt()` menghapus tag HTML sebelum `html.unescape()` agar teks dengan `&lt;`/`&gt;` tidak terpotong; `parse_subtitle()` memberi pesan error jelas untuk `.json3` rusak; `session.list_all()` menyaring file MP4 kosong/korup sama seperti `load()`.
+- UI: validasi `end - start >= 1` sebelum render, input kosong `Mulai`/`Selesai` tidak lagi berubah menjadi `0`, `pollJob()` mencoba ulang error jaringan sementara hingga 5 kali, dan menghapus sesi di Pustaka ikut membersihkan state sesi aktif di tab Buat.
+- Mengizinkan penyajian media hingga `clip_100.mp4`, menambah lock pada `cookies.save()`, membersihkan watermark yatim saat startup, serta menyatukan helper `kill_process_tree()` dan menghapus kode mati.
+
 ## [1.0.7] - 2026-11-26
 
 ### Added

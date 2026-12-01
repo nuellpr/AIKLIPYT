@@ -7,8 +7,11 @@ extension cannot leak Gmail/Drive sessions into the app.
 from __future__ import annotations
 
 import os
+import threading
 import time
 from pathlib import Path
+
+_lock = threading.Lock()
 
 YOUTUBE_DOMAINS = ("youtube.com", "youtu.be")
 GOOGLE_AUTH_COOKIES = {
@@ -78,12 +81,13 @@ def save(path: Path, text: str) -> dict:
     filtered, stats = filter_cookies(text)
     if stats["kept"] == 0:
         raise ValueError("No YouTube cookies found. Export cookies for youtube.com, not the whole browser.")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(filtered, encoding="utf-8")
-    if os.name != "nt":
-        os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    with _lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(filtered, encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
+        tmp.replace(path)
     return stats
 
 
