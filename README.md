@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/versi-v1.0.8-blue" alt="Versi v1.0.8">
+  <img src="https://img.shields.io/badge/versi-v1.0.9-blue" alt="Versi v1.0.9">
   <img src="https://img.shields.io/badge/lisensi-MIT-green" alt="Lisensi MIT">
   <img src="https://img.shields.io/badge/Python-3.11%2B-blue" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/Windows-10%2F11-blue" alt="Windows 10/11">
@@ -21,7 +21,7 @@ Ditulis ulang dari nol berdasarkan perilaku yang diamati dari **YT Short Clipper
 (v2.0.7-beta) lewat analisis REA. Ini **bukan salinan** kode atau aset aplikasi asli —
 yang sama hanya alur kerjanya; implementasinya bersih dan terbuka.
 
-**Rilis terbaru:** [v1.0.8](https://github.com/nuellpr/AIKLIPYT/releases/tag/v1.0.8)
+**Rilis terbaru:** [v1.0.9](https://github.com/nuellpr/AIKLIPYT/releases/tag/v1.0.9)
 · [Riwayat perubahan](CHANGELOG.md) · [Lisensi MIT](LICENSE) · [Kebijakan Keamanan](SECURITY.md)
 
 ## Daftar isi
@@ -203,6 +203,7 @@ prefetch unduhan paralel, pembatalan job aktif, dan validasi keamanan server. Te
 
 | Versi | Tanggal | Catatan |
 |---|---|---|
+| [v1.0.9](https://github.com/nuellpr/AIKLIPYT/releases/tag/v1.0.9) | 2026-12-01 | Optimasi ringan CPU/GPU/RAM (scene-cut `fps=10` 320px, cache YuNet 480px, fast blur 180×320, `IntersectionObserver` pause animasi off-screen, `preload="none"`, `ETag` 304) & perbaikan animasi preview subtitle/hook |
 | [v1.0.8](https://github.com/nuellpr/AIKLIPYT/releases/tag/v1.0.8) | 2026-12-01 | Animasi navigasi & UI penuh (sliding pill, hover magnetik, mikro-animasi ikon, transisi halaman/kartu), perbaikan 21 temuan audit keamanan & stabilitas, 156 test |
 | [v1.0.7](https://github.com/nuellpr/AIKLIPYT/releases/tag/v1.0.7) | 2026-11-26 | Render ~2,1x lebih cepat (`-c copy` section, prefetch paralel, QSV `veryfast` 30 FPS), pemutar sampel `▶ Putar sampel`, tombol `Batalkan`, edit highlight pra-render, perbaikan 16 temuan audit, 145 test |
 | [v1.0.6](https://github.com/nuellpr/AIKLIPYT/releases/tag/v1.0.6) | 2026-11-24 | Smart auto-reframe YuNet + Lanczos/unsharp (`fill`), 8 mode framing, hook Kartu Retro, gaya huruf 4 arah, perbaikan 18 temuan audit, 128 test |
@@ -286,4 +287,4 @@ menyertakan biner pihak ketiga (FFmpeg GPL-3.0 dan Deno MIT) — lihat [THIRD_PA
 
 ---
 
-AIKLIPYT v1.0.8 · MIT · lokal, tanpa telemetri.
+AIKLIPYT v1.0.9 · MIT · lokal, tanpa telemetri.

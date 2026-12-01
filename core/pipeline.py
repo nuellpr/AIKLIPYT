@@ -122,8 +122,8 @@ def _new_job(kind: str) -> dict:
     with _lock:
         JOBS[job_id] = job
         _CANCEL_EVENTS[job_id] = threading.Event()
-        if len(JOBS) > 100:
-            oldest = sorted(JOBS.values(), key=lambda item: item["createdAt"])[: len(JOBS) - 100]
+        if len(JOBS) > 25:
+            oldest = sorted(JOBS.values(), key=lambda item: item["createdAt"])[: len(JOBS) - 25]
             for old in oldest:
                 if old["status"] != "running":
                     JOBS.pop(old["id"], None)

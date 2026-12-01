@@ -27,7 +27,7 @@ from core.render import BACKGROUND_MODES, CAPTION_FONTS, CAPTION_STYLES, FACECAM
 from core.secret import api_key, protect
 
 WEB = ROOT / "web"
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 BACKGROUNDS = set(BACKGROUND_MODES)
 POSITIONS = {
     "top-left",
@@ -303,16 +303,23 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _serve_file(self, path: Path, content_type: str | None = None):
+    def _serve_file(self, path: Path, content_type: str | None = None, cache_etag: bool = False):
         if not path.is_file():
             self._error(404, "File not found")
             return
         content_type = content_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        size = path.stat().st_size
+        stat = path.stat()
+        size = stat.st_size
         range_header = self.headers.get("Range")
         start, end = 0, size - 1
         status = 200
-        extra = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+        extra = {"Accept-Ranges": "bytes", "Cache-Control": "no-cache" if cache_etag else "no-store"}
+        if cache_etag and not range_header:
+            etag = f'W/"{stat.st_mtime_ns:x}-{size:x}"'
+            extra["ETag"] = etag
+            if (self.headers.get("If-None-Match") or "").strip() == etag:
+                self._headers(304, content_type, 0, extra)
+                return
         if range_header:
             match = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
             if not match:
@@ -417,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
             if not candidate.is_file():
                 self._error(404, "Not found")
                 return
-            self._serve_file(candidate)
+            self._serve_file(candidate, cache_etag=True)
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             raise
         except Exception as exc:  # noqa: BLE001

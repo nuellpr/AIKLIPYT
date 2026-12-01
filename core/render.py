@@ -585,7 +585,7 @@ def _portrait_chain(background: str, facecam_corner: str = "top-right") -> str:
     if background == "blurred":
         return (
             "split=2[bg][fg];"
-            "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=24[bg2];"
+            "[bg]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,gblur=sigma=4,scale=1080:1920:flags=bilinear[bg2];"
             "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fg2];"
             "[bg2][fg2]overlay=(W-w)/2:(H-h)/2"
         )

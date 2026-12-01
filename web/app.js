@@ -522,6 +522,7 @@ function showJob(title) {
   $("jobBody").classList.remove("hidden");
   $("jobError").classList.add("hidden");
   $("jobProgress").style.width = "0%";
+  $("jobProgress").parentElement?.classList.add("is-running");
   $("jobPercent").textContent = "0%";
   $("jobLog").textContent = "";
   $("jobState").textContent = "jalan";
@@ -532,6 +533,7 @@ function updateJob(job) {
   $("jobMessage").textContent = job.message || "";
   const percent = Math.max(0, Math.min(100, Number(job.progress) || 0));
   $("jobProgress").style.width = `${percent}%`;
+  $("jobProgress").parentElement?.classList.toggle("is-running", job.status === "running");
   $("jobPercent").textContent = `${Math.round(percent)}%`;
   $("jobLog").textContent = (job.log || []).join("\n");
   $("jobState").textContent =
@@ -894,7 +896,7 @@ async function openSession(sessionId) {
       .map(
         (clip, idx) => `
         <article class="clip-card">
-          <video controls preload="metadata" src="/api/media/${encodeURIComponent(sessionId)}/${encodeURIComponent(clip.file)}"></video>
+          <video controls preload="none" src="/api/media/${encodeURIComponent(sessionId)}/${encodeURIComponent(clip.file)}"></video>
           <div class="clip-info">
             <h4>${esc(clip.title || clip.file)}</h4>
             <div class="meta">${fmtTime(clip.start)} → ${fmtTime(clip.end)} · ${Math.round(clip.duration || 0)} dtk</div>
@@ -1628,6 +1630,7 @@ function buildStylePickers() {
       markSettingsDirty(true);
       syncStylePickers();
     });
+    observeStyleStrip(subStrip);
   }
   const hookStrip = $("hookStyleStrip");
   if (hookStrip) {
@@ -1643,6 +1646,7 @@ function buildStylePickers() {
       markSettingsDirty(true);
       syncStylePickers();
     });
+    observeStyleStrip(hookStrip);
   }
   document.querySelectorAll(".carousel-arrow").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1659,11 +1663,25 @@ function buildStylePickers() {
   syncStylePickers();
 }
 
+function observeStyleStrip(strip) {
+  if (!strip || typeof IntersectionObserver === "undefined") return;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        entry.target.classList.toggle("is-offscreen", !entry.isIntersecting);
+      }
+    },
+    { root: strip, rootMargin: "40px" },
+  );
+  strip.querySelectorAll(".style-card").forEach((card) => observer.observe(card));
+}
+
 function startPhonePreviewLoop() {
   const words = [...document.querySelectorAll("#previewCaptions span")];
   if (!words.length) return;
   let step = 1;
   setInterval(() => {
+    if (document.hidden || state.currentView !== "create") return;
     step = (step + 1) % words.length;
     words.forEach((node, idx) => node.classList.toggle("active", idx === step));
   }, 750);

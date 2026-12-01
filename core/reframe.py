@@ -13,6 +13,8 @@ from .assets import kill_process_tree
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SCD_TIME = re.compile(r"lavfi\.scd\.time:\s*([0-9]+(?:\.[0-9]+)?)")
 _YUNET_MODEL = Path(__file__).resolve().parent.parent / "assets" / "models" / "face_detection_yunet_2023mar.onnx"
+_DETECTOR_LOCK = threading.Lock()
+_DETECTOR_CACHE: dict[str, object] = {}
 
 
 @dataclass(frozen=True)
@@ -43,8 +45,11 @@ def detect_scene_cuts(
         "info",
         "-i",
         str(input_path),
+        "-an",
+        "-sn",
+        "-dn",
         "-vf",
-        f"scdet=t={threshold}",
+        f"fps=10,scale=320:-2,scdet=t={threshold}",
         "-f",
         "null",
         "-",
@@ -114,7 +119,15 @@ def _create_detector(cv2, width: int, height: int, model_path: Path | None = Non
     path = model_path or _YUNET_MODEL
     if not path.is_file() or not hasattr(cv2, "FaceDetectorYN"):
         return None
-    return cv2.FaceDetectorYN.create(str(path), "", (max(1, width), max(1, height)), 0.6, 0.3, 10)
+    key = str(path.resolve())
+    with _DETECTOR_LOCK:
+        cached = _DETECTOR_CACHE.get(key)
+        if cached is not None:
+            cached.setInputSize((max(1, width), max(1, height)))
+            return cached
+        detector = cv2.FaceDetectorYN.create(key, "", (max(1, width), max(1, height)), 0.6, 0.3, 10)
+        _DETECTOR_CACHE[key] = detector
+        return detector
 
 
 def _detect_faces_yunet(detector, small_bgr, scale: float) -> list[dict]:
@@ -277,8 +290,8 @@ def analyze_reframe(
             return None
         crop_w, crop_h = crop_size
 
-        scale = src_w / 640.0 if src_w > 640 else 1.0
-        small_w = min(src_w, 640)
+        scale = src_w / 480.0 if src_w > 480 else 1.0
+        small_w = min(src_w, 480)
         small_h = max(1, int(round(src_h / scale)))
         detector = _create_detector(cv2, small_w, small_h)
         if detector is None:
@@ -322,9 +335,9 @@ def analyze_reframe(
                 if not ok or frame is None:
                     continue
                 fh_orig, fw_orig = frame.shape[:2]
-                if fw_orig > 640:
-                    f_scale = fw_orig / 640.0
-                    small_size = (640, max(1, int(round(fh_orig / f_scale))))
+                if fw_orig > 480:
+                    f_scale = fw_orig / 480.0
+                    small_size = (480, max(1, int(round(fh_orig / f_scale))))
                     small = cv2.resize(frame, small_size)
                 else:
                     f_scale = 1.0

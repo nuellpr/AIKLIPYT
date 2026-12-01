@@ -2,6 +2,19 @@
 
 Semua perubahan penting pada AIKLIPYT.
 
+## [1.0.9] - 2026-12-01
+
+### Changed
+- **Optimasi performa CPU, GPU & RAM (tanpa mengurangi kualitas output):**
+  - Deteksi pergantian shot (`core/reframe.py`) melewati stream audio/subtitle (`-an -sn -dn`) dan menjalankan `fps=10,scale=320:-2,scdet=...` sehingga memangkas jumlah frame & piksel secara signifikan.
+  - Deteksi wajah YuNet di-cache di memori (`_DETECTOR_CACHE`) agar tidak memuat ulang `.onnx` tiap klip dan dijalankan pada lebar `480px`.
+  - Mode latar `blurred` (`core/render.py`) mengecilkan latar ke `180×320` → `gblur=sigma=4` → upscale `bilinear` ke `1080×1920`, jauh lebih ringan dibanding `gblur=sigma=24` di 1080×1920 penuh.
+  - Pustaka memakai `preload="none"` pada `<video>` agar membuka sesi berisi banyak klip tidak membuka puluhan koneksi & dekoder paralel; server statis `web/` kini mengirim `ETag` + `304 Not Modified`; retensi riwayat `JOBS` di memori dibatasi 25 job.
+  - UI browser menjeda animasi kartu preview subtitle/hook yang berada di luar layar lewat `IntersectionObserver`, menghentikan loop preview ponsel saat tab tidak aktif, menjalankan *shimmer* progress bar hanya saat job berjalan, menghapus `backdrop-filter` topbar & `drop-shadow` ikon aktif, serta menambahkan `contain: layout style` dan `content-visibility: auto`.
+
+### Fixed
+- Memperbaiki aturan `@media (prefers-reduced-motion: reduce)` yang sebelumnya memakai wildcard `*` dan tanpa sengaja menghentikan animasi preview 14 gaya subtitle, 11 gaya judul pembuka (hook), serta indikator navigasi di Windows dengan *Animation effects* nonaktif.
+
 ## [1.0.8] - 2026-12-01
 
 ### Added

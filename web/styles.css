@@ -158,8 +158,7 @@ code { font-family: var(--mono); font-size: .85em; color: var(--warm); }
   gap: 20px;
   height: 64px;
   padding: 0 clamp(20px, 3.4vw, 40px);
-  background: rgba(10, 12, 11, .82);
-  backdrop-filter: blur(18px);
+  background: rgba(10, 12, 11, .96);
   border-bottom: 1px solid var(--line-soft);
 }
 .crumb { display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-size: 9px; letter-spacing: .14em; color: var(--faint); }
@@ -1061,7 +1060,7 @@ footer {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .orb, .btn, .toast, .tab { animation: none !important; transition: none !important; }
+  .orb { animation: none !important; }
 }
 
 /* Branding: watermark picker, positions, preview */
@@ -1757,7 +1756,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   border-radius: 10px;
   pointer-events: none;
   opacity: 0;
-  will-change: transform, width, height;
 }
 .nav-indicator {
   z-index: 0;
@@ -1795,8 +1793,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .tab.is-active { background: transparent; box-shadow: none; color: var(--text); }
 .tab span { transition: transform .24s var(--ease-spring); }
 .tab:hover span { transform: translateX(2px); }
-.tab svg { transition: color .2s ease, transform .35s var(--ease-bounce), filter .25s ease; }
-.tab.is-active svg { color: var(--accent); filter: drop-shadow(0 0 8px rgba(212, 255, 79, .45)); }
+.tab svg { transition: color .2s ease, transform .35s var(--ease-bounce); }
+.tab.is-active svg { color: var(--accent); }
 
 /* Per-icon Lottie-style vector micro-interactions */
 .tab[data-view="create"]:hover svg,
@@ -1862,8 +1860,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   animation: dot-breathe 2.6s ease-in-out infinite;
 }
 @keyframes dot-breathe {
-  0%, 100% { box-shadow: 0 0 6px rgba(212, 255, 79, .6); transform: scale(1); }
-  50% { box-shadow: 0 0 13px rgba(212, 255, 79, .95); transform: scale(1.18); }
+  0%, 100% { opacity: .78; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.22); }
 }
 
 /* View & staggered panel/card entrances */
@@ -1946,7 +1944,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   position: relative;
   overflow: hidden;
 }
-.progress span::after {
+.progress.is-running span::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1966,6 +1964,33 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .seg-btn { transition: background .2s ease, border-color .2s ease, color .2s ease, transform .2s var(--ease-spring); }
 .seg-btn:active { transform: scale(.96); }
 
+.style-card.is-offscreen *,
+.style-card.is-offscreen *::before,
+.style-card.is-offscreen *::after {
+  animation-play-state: paused !important;
+}
+.panel, .style-card, .mode-card { contain: layout style; }
+.highlight, .session-card, .clip-card {
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+.tuning-drawer:not(.hidden) {
+  animation: item-rise .26s var(--ease-spring) both;
+}
+.style-card-box {
+  transition: border-color .2s ease, transform .24s var(--ease-spring), box-shadow .22s ease;
+}
+.style-card:hover .style-card-box {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .34);
+}
+.mode-card {
+  transition: border-color .2s ease, transform .24s var(--ease-spring), box-shadow .22s ease;
+}
+.mode-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0, 0, 0, .32); }
+
 /* Mobile horizontal navbar indicator switches rail to bottom */
 @media (max-width: 920px) {
   .nav-indicator {
@@ -1975,10 +2000,15 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   .tab:hover span { transform: none; }
 }
 
+/* Keep subtitle/hook style previews and navigation indicators animated even when OS reduced-motion is on */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
+  .view.is-entering,
+  .view.is-entering .hero,
+  .view.is-entering .page-head,
+  .view.is-entering .panel,
+  .highlight,
+  .session-card,
+  .clip-card {
+    animation: none !important;
   }
 }
